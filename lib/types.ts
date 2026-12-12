@@ -7,7 +7,6 @@ export type Episode = {
   presenters?: string;
   detailUrl?: string;
   imageUrl?: string;
-  description?: string;
   streamUrl: string;
   hasAired: boolean;
 };

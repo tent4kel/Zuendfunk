@@ -1,4 +1,11 @@
 import * as cheerio from "cheerio";
+import {
+  addDays,
+  berlinDate,
+  getBerlinDateString,
+  pad2
+} from "./berlin-time.ts";
+import { createStreamUrl } from "./stream.ts";
 import type { Episode } from "./types";
 
 const BR_BASE = "https://www.br.de";
@@ -8,6 +15,11 @@ const PROGRAMME_INDEX_URL =
 const DAYS_TO_SCAN = 10;
 const MAX_EPISODES = 9;
 const REQUEST_TIMEOUT_MS = 12_000;
+
+// Zündfunk airs once daily around 19:04–19:05 Berlin time. There is
+// nothing new to discover before that, so the cache only needs to
+// refresh once per day, shortly after broadcast start.
+const DAILY_REFRESH_TIME = "20:00";
 
 function absoluteUrl(value?: string | null): string | undefined {
   if (!value) return undefined;
@@ -20,96 +32,36 @@ function absoluteUrl(value?: string | null): string | undefined {
 }
 
 function normalizeText(value: string): string {
-  return value.replace(/\u00a0/g, " ").replace(/\s+/g, " ").trim();
+  return value.replace(/\s+/g, " ").trim();
 }
 
-function pad2(value: string | number): string {
-  return String(value).padStart(2, "0");
-}
-
-async function fetchHtml(url: string, revalidate = 1800): Promise<string> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-
-  try {
-    const response = await fetch(url, {
-      headers: {
-        Accept:
-          "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        "Accept-Language": "de-DE,de;q=0.9,en;q=0.7",
-        "User-Agent":
-          "Mozilla/5.0 (compatible; ZuendfunkDirekt/1.0; +https://zuendfunk.vercel.app)"
-      },
-      signal: controller.signal,
-      next: { revalidate }
-    });
-
-    if (!response.ok) {
-      throw new Error(`BR returned ${response.status} for ${url}`);
-    }
-
-    return await response.text();
-  } finally {
-    clearTimeout(timeout);
-  }
-}
-
-function getBerlinDateString(date = new Date()): string {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Europe/Berlin",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit"
-  }).formatToParts(date);
-
-  const values = Object.fromEntries(
-    parts.map((part) => [part.type, part.value])
-  );
-
-  return `${values.year}-${values.month}-${values.day}`;
-}
-
-function getPreviousBerlinDates(numberOfDays: number): string[] {
-  const today = getBerlinDateString();
-  const base = new Date(`${today}T12:00:00Z`);
-
-  return Array.from({ length: numberOfDays }, (_, index) => {
-    const date = new Date(base);
-    date.setUTCDate(date.getUTCDate() - index);
-
-    return [
-      date.getUTCFullYear(),
-      pad2(date.getUTCMonth() + 1),
-      pad2(date.getUTCDate())
-    ].join("-");
+// Not cached here: /api/episodes is cached as a whole by the CDN. A second
+// cache underneath would feed outdated pages into that daily refresh.
+async function fetchHtml(url: string): Promise<string> {
+  const response = await fetch(url, {
+    headers: {
+      Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+      "Accept-Language": "de-DE,de;q=0.9,en;q=0.7",
+      "User-Agent":
+        "Mozilla/5.0 (compatible; ZuendfunkDirekt/1.0; +https://zuendfunk.vercel.app)"
+    },
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    cache: "no-store"
   });
+
+  if (!response.ok) {
+    throw new Error(`BR returned ${response.status} for ${url}`);
+  }
+
+  return response.text();
 }
-
-function addDaysToBerlinDate(dateString: string, days: number): string {
-  const date = new Date(`${dateString}T12:00:00Z`);
-  date.setUTCDate(date.getUTCDate() + days);
-
-  return [
-    date.getUTCFullYear(),
-    pad2(date.getUTCMonth() + 1),
-    pad2(date.getUTCDate())
-  ].join("-");
-}
-
-// Zündfunk airs once daily around 19:04–19:05 Berlin time. There is
-// nothing new to discover before that, so the cache only needs to
-// refresh once per day, shortly after broadcast start.
-const DAILY_REFRESH_TIME = "20:00";
 
 export function secondsUntilNextRefresh(now = new Date()): number {
-  const todayDateString = getBerlinDateString(now);
-  let refreshAt = berlinDate(todayDateString, DAILY_REFRESH_TIME);
+  const today = getBerlinDateString(now);
+  let refreshAt = berlinDate(today, DAILY_REFRESH_TIME);
 
   if (refreshAt.getTime() <= now.getTime()) {
-    refreshAt = berlinDate(
-      addDaysToBerlinDate(todayDateString, 1),
-      DAILY_REFRESH_TIME
-    );
+    refreshAt = berlinDate(addDays(today, 1), DAILY_REFRESH_TIME);
   }
 
   return Math.max(
@@ -118,386 +70,151 @@ export function secondsUntilNextRefresh(now = new Date()): number {
   );
 }
 
-function berlinOffset(date: Date): string {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: "Europe/Berlin",
-    timeZoneName: "longOffset"
-  }).formatToParts(date);
-
-  const raw =
-    parts.find((part) => part.type === "timeZoneName")?.value ??
-    "GMT+01:00";
-
-  const match = raw.match(/GMT([+-])(\d{2}):(\d{2})/);
-  return match ? `${match[1]}${match[2]}${match[3]}` : "+0100";
-}
-
-function berlinDate(dateString: string, time: string): Date {
-  const [year, month, day] = dateString.split("-").map(Number);
-  const [hour, minute] = time.split(":").map(Number);
-
-  const probe = new Date(Date.UTC(year, month - 1, day, 12, 0));
-  const offsetHours = berlinOffset(probe) === "+0200" ? 2 : 1;
-
-  return new Date(
-    Date.UTC(year, month - 1, day, hour - offsetHours, minute)
-  );
-}
-
-export function createStreamUrl(
-  dateString: string,
-  startTime: string
-): string {
-  const compactDate = dateString.replaceAll("-", "");
-  const hour = startTime.split(":")[0].padStart(2, "0");
-  const offset = berlinOffset(berlinDate(dateString, "12:00"));
-
-  return (
-    `https://mcdn.hf-nh.br.de/br/hf/7t/b2/` +
-    `b2_${compactDate}T${hour}0000${offset}.mp4/master.m3u8`
-  );
-}
-
-async function discoverCalendarUrls(
-  revalidateSeconds: number
-): Promise<Map<string, string>> {
-  const html = await fetchHtml(PROGRAMME_INDEX_URL, revalidateSeconds);
-  const $ = cheerio.load(html);
+async function discoverCalendarUrls(): Promise<Map<string, string>> {
+  const $ = cheerio.load(await fetchHtml(PROGRAMME_INDEX_URL));
   const calendars = new Map<string, string>();
 
-  $('a[href*="programmfahne102"][href*="_date-"]').each(
-    (_, element) => {
-      const href = $(element).attr("href");
-      if (!href) return;
+  // The URLs contain a hash, so they have to be read from the index page.
+  $('a[href*="programmfahne102"][href*="_date-"]').each((_, element) => {
+    const href = $(element).attr("href");
+    const date = href?.match(/_date-(\d{4}-\d{2}-\d{2})_/)?.[1];
+    const url = absoluteUrl(href);
 
-      const match = href.match(/_date-(\d{4}-\d{2}-\d{2})_/);
-      const url = absoluteUrl(href);
-
-      if (match && url) {
-        calendars.set(match[1], url);
-      }
-    }
-  );
-
-  if (calendars.size === 0) {
-    throw new Error("No dated programme links found on the BR index page.");
-  }
+    if (date && url) calendars.set(date, url);
+  });
 
   return calendars;
 }
 
-async function discoverZuendfunkDetailLinks(
-  calendarUrl: string,
-  revalidateSeconds: number
-): Promise<string[]> {
-  const html = await fetchHtml(calendarUrl, revalidateSeconds);
-  const $ = cheerio.load(html);
-  const links = new Set<string>();
+async function discoverBroadcastUrls(calendarUrl: string): Promise<string[]> {
+  const $ = cheerio.load(await fetchHtml(calendarUrl));
 
-  $('a[href*="ausstrahlung-"]').each((_, element) => {
-    const anchor = $(element);
-    const anchorText = normalizeText(anchor.text());
-
-    // Current BR calendar anchors contain text such as
-    // "19:04 Bayern 2 Zündfunk".
-    if (!/\bZündfunk\b/i.test(anchorText)) return;
-
-    const url = absoluteUrl(anchor.attr("href"));
-    if (url) links.add(url);
-  });
-
-  return [...links];
+  return $('a[href*="ausstrahlung-"]')
+    .toArray()
+    .filter((element) => /Zündfunk/i.test($(element).text()))
+    .map((element) => absoluteUrl($(element).attr("href")))
+    .filter((url) => url !== undefined);
 }
 
-function readableLines($: cheerio.CheerioAPI): string[] {
-  const root = $("main").first().length
-    ? $("main").first()
-    : $("body");
+function extractTitle($: cheerio.CheerioAPI): string {
+  // The first paragraph holds one title part per line, followed by
+  // boilerplate. A second paragraph, if any, is the long description.
+  const copy = $("p.copytext").first().clone();
+  copy.find("br").replaceWith("\n");
 
-  const clone = root.clone();
-
-  clone
-    .find("script, style, noscript, nav, footer, form, svg, iframe, template")
-    .remove();
-
-  clone.find("br").replaceWith("\n");
-  clone
-    .find("h1, h2, h3, h4, p, li, article, section, time, div")
-    .each((_, element) => {
-      $(element).prepend("\n").append("\n");
-    });
-
-  return clone
+  const title = copy
     .text()
-    .split(/\n+/)
+    .split("\n")
     .map(normalizeText)
-    .filter(Boolean);
-}
-
-function extractDate(text: string): string | undefined {
-  const numeric = text.match(/\b(\d{1,2})\.(\d{1,2})\.(\d{4})\b/);
-
-  if (numeric) {
-    return `${numeric[3]}-${pad2(numeric[2])}-${pad2(numeric[1])}`;
-  }
-
-  const iso = text.match(/\b(\d{4})-(\d{2})-(\d{2})\b/);
-  return iso?.[0];
-}
-
-function extractTimes(text: string): {
-  startTime?: string;
-  endTime?: string;
-} {
-  const range = text.match(
-    /\b([01]?\d|2[0-3])[:.]([0-5]\d)\s+bis\s+([01]?\d|2[0-3])[:.]([0-5]\d)\s+Uhr\b/i
-  );
-
-  if (range) {
-    return {
-      startTime: `${pad2(range[1])}:${range[2]}`,
-      endTime: `${pad2(range[3])}:${range[4]}`
-    };
-  }
-
-  const firstTime = text.match(/\b([01]?\d|2[0-3])[:.]([0-5]\d)\b/);
-
-  return firstTime
-    ? { startTime: `${pad2(firstTime[1])}:${firstTime[2]}` }
-    : {};
-}
-
-function metaContent(
-  $: cheerio.CheerioAPI,
-  selector: string
-): string | undefined {
-  const value = $(selector).attr("content");
-  return value ? normalizeText(value) : undefined;
-}
-
-function extractPresenters(heading: string, lines: string[]): string | undefined {
-  const headingMatch = heading.match(
-    /(?:Bayern\s*2\s+)?Zündfunk\s+(?:Mit|Moderation:?)\s+(.+)$/i
-  );
-
-  if (headingMatch?.[1]) {
-    return normalizeText(headingMatch[1]);
-  }
-
-  const line = lines.find((value) => /^(?:Mit|Moderation:?)\s+/i.test(value));
-  const lineMatch = line?.match(/^(?:Mit|Moderation:?)\s+(.+)$/i);
-
-  return lineMatch?.[1] ? normalizeText(lineMatch[1]) : undefined;
-}
-
-function cleanTitle(value: string): string | undefined {
-  const title = normalizeText(value)
-    .replace(/\s*[|–—-]\s*Bayern\s*2.*$/i, "")
-    .replace(/^Bayern\s*2\s+Zündfunk\s*[:|–—-]?\s*/i, "")
-    .replace(/^Zündfunk\s*[:|–—-]?\s*/i, "")
-    .trim();
-
-  if (
-    !title ||
-    /^Zündfunk$/i.test(title) ||
-    /^Bayern 2 Zündfunk$/i.test(title) ||
-    /^Bayern 2/i.test(title) ||
-    /^Bayern 2 \(zu Bayern 2\)$/i.test(title)
-  ) {
-    return undefined;
-  }
-
-  return title;
-}
-
-function extractTitle(
-  $: cheerio.CheerioAPI,
-  lines: string[]
-): string | undefined {
-  // Strategy 1: Look at p.copytext elements inside detail_inlay or main content
-  const firstCopy = $("p.copytext").first();
-  if (firstCopy.length) {
-    const clone = firstCopy.clone();
-    clone.find("br").replaceWith("\n");
-    const rawLines = clone
-      .text()
-      .split("\n")
-      .map(normalizeText)
-      .filter(Boolean);
-
-    const titleParts = rawLines.filter(
+    .filter(
       (line) =>
-        !/diese sendung/i.test(line) &&
-        !/ard sounds/i.test(line) &&
-        !/bayern2\.de\/zuendfunk/i.test(line) &&
-        !/als podcast verfügbar/i.test(line) &&
-        !/ausstrahlung/i.test(line)
-    );
+        line &&
+        !/^Diese Sendung\b|ARD Sounds|bayern2\.de\/zuendfunk|als Podcast verfügbar/i.test(line) &&
+        // Schedule entries such as "20.00 Nachrichten, Wetter"
+        !/^\d{1,2}[.:]\d{2}\s/.test(line)
+    )
+    .reduce(
+      (joined, line) =>
+        joined ? `${joined}${/[.:?!]$/.test(joined) ? "" : ":"} ${line}` : line,
+      ""
+    )
+    .replace(/^(?:Bayern\s*2\s+)?Zündfunk(?![\p{L}\p{N}-])\s*[:|–—-]?\s*/iu, "");
 
-    if (titleParts.length > 0) {
-      const candidate = titleParts.join(": ");
-      const cleaned = cleanTitle(candidate);
-      if (cleaned) return cleaned;
-    }
-  }
-
-  // Strategy 2: Search lines after broadcast time / station header
-  const stationIndex = lines.findIndex(
-    (line) => line.toUpperCase() === "BAYERN 2" && !line.includes("(")
-  );
-
-  if (stationIndex >= 0) {
-    for (const line of lines.slice(stationIndex + 1, stationIndex + 15)) {
-      if (/^Zündfunk$/i.test(line)) continue;
-      if (/^Bayern 2/i.test(line)) continue;
-      if (/^Kontext$/i.test(line)) continue;
-      if (/^Datum wählen$/i.test(line)) continue;
-      if (/^Diese Sendung/i.test(line)) continue;
-      if (/^Programm im/i.test(line)) continue;
-      if (/^Als Podcast verfügbar$/i.test(line)) continue;
-      if (/^Bild:/i.test(line)) continue;
-      if (/^heute,|^gestern,|^morgen,|^[a-z]+tag,/i.test(line)) continue;
-      if (/^\d{1,2}[:.]\d{2}/.test(line)) continue;
-      if (line.length < 3 || line.length > 240) continue;
-
-      const cleaned = cleanTitle(line);
-      if (cleaned) return cleaned;
-    }
-  }
-
-  // Strategy 3: og:title or document title
-  const ogTitle = metaContent($, 'meta[property="og:title"]');
-  const documentTitle = normalizeText($("title").text());
-
-  return cleanTitle(ogTitle ?? documentTitle);
+  return title || "Zündfunk";
 }
 
-function firstSrcsetUrl(value?: string): string | undefined {
-  if (!value) return undefined;
-  const first = value.split(",")[0]?.trim().split(/\s+/)[0];
-  return first || undefined;
-}
-
-function extractLeadImage($: cheerio.CheerioAPI): string | undefined {
-  const selectors = [
-    "main figure img",
-    "main picture img",
-    "main article img",
-    "main img"
-  ];
-
-  for (const selector of selectors) {
-    const image = $(selector).first();
-    if (!image.length) continue;
-
-    const candidate =
-      image.attr("src") ??
-      image.attr("data-src") ??
-      image.attr("data-lazy-src") ??
-      firstSrcsetUrl(image.attr("srcset")) ??
-      firstSrcsetUrl(image.attr("data-srcset"));
-
-    const url = absoluteUrl(candidate);
-    if (url) return url;
-  }
-
-  return absoluteUrl(
-    metaContent($, 'meta[property="og:image"]') ??
-      metaContent($, 'meta[name="twitter:image"]')
-  );
-}
-
-async function parseDetailPage(detailUrl: string): Promise<Episode | null> {
-  const html = await fetchHtml(detailUrl, 21_600);
+/** Parses a BR broadcast page ("ausstrahlung-….html"). */
+export function parseBroadcastPage(
+  html: string,
+  detailUrl: string
+): Episode | null {
   const $ = cheerio.load(html);
-  const lines = readableLines($);
-  const pageText = lines.join("\n");
-  const heading = normalizeText($("h1").first().text());
 
-  const date = extractDate(pageText);
-  const { startTime, endTime } = extractTimes(pageText);
+  // "Freitag, 04.12.2026 19:04 bis 21:00 Uhr"
+  const match = normalizeText($(".bcast_date").first().text()).match(
+    /(\d{1,2})\.(\d{1,2})\.(\d{4})\s+(\d{1,2})[:.](\d{2})\s+bis\s+(\d{1,2})[:.](\d{2})/
+  );
+  if (!match) return null;
 
-  if (!date || !startTime) {
-    console.warn(`Could not extract date/time from ${detailUrl}`);
-    return null;
-  }
+  const [, day, month, year, startHour, startMinute, endHour, endMinute] = match;
+  const date = `${year}-${pad2(month)}-${pad2(day)}`;
+  const startTime = `${pad2(startHour)}:${startMinute}`;
+  const endTime = `${pad2(endHour)}:${endMinute}`;
 
-  const title = extractTitle($, lines) ?? "Zündfunk";
-  const presenters = extractPresenters(heading, lines);
-  const description =
-    metaContent($, 'meta[property="og:description"]') ??
-    metaContent($, 'meta[name="description"]');
-  const imageUrl = extractLeadImage($);
-
-  const airedAt = berlinDate(date, startTime);
+  const presenters = normalizeText(
+    $(".bcast_headline .bcast_subtitle").first().text()
+  ).match(/^(?:Mit|Moderation:?)\s+(.+)$/i)?.[1];
 
   return {
     id: `${date}-${startTime}`,
     date,
     startTime,
-    endTime: endTime ?? "20:00",
-    title,
+    endTime,
+    title: extractTitle($),
     presenters,
     detailUrl,
-    imageUrl,
-    description,
-    streamUrl: createStreamUrl(date, startTime),
-    hasAired: airedAt.getTime() <= Date.now()
+    imageUrl: absoluteUrl($('meta[property="og:image"]').attr("content")),
+    streamUrl: createStreamUrl(date, startTime, endTime),
+    hasAired: berlinDate(date, startTime).getTime() <= Date.now()
   };
 }
 
-export async function getEpisodes(): Promise<Episode[]> {
-  const revalidateSeconds = secondsUntilNextRefresh();
-  const targetDates = getPreviousBerlinDates(DAYS_TO_SCAN);
-  const targetDateSet = new Set(targetDates);
-  const calendarUrls = await discoverCalendarUrls(revalidateSeconds);
+/**
+ * Returns the latest aired episodes. `complete` is false if any BR page
+ * could not be fetched, so that callers do not cache a partial list for long.
+ */
+export async function getEpisodes(): Promise<{
+  episodes: Episode[];
+  complete: boolean;
+}> {
+  let complete = true;
 
-  const calendarPages = targetDates
-    .map((date) => ({ date, url: calendarUrls.get(date) }))
-    .filter(
-      (item): item is { date: string; url: string } => Boolean(item.url)
-    );
+  const today = getBerlinDateString();
+  const dates = Array.from({ length: DAYS_TO_SCAN }, (_, index) =>
+    addDays(today, -index)
+  );
 
-  if (calendarPages.length === 0) {
-    throw new Error("No recent BR programme-calendar pages were found.");
-  }
+  const calendars = await discoverCalendarUrls();
+  const calendarUrls = dates
+    .map((date) => calendars.get(date))
+    .filter((url) => url !== undefined);
 
-  const detailLinkGroups = await Promise.all(
-    calendarPages.map(async ({ date, url }) => {
+  const broadcastUrls = await Promise.all(
+    calendarUrls.map(async (url) => {
       try {
-        return await discoverZuendfunkDetailLinks(url, revalidateSeconds);
+        return await discoverBroadcastUrls(url);
       } catch (error) {
-        console.warn(`Could not read BR calendar ${date}:`, error);
+        console.warn(`Could not read BR calendar ${url}:`, error);
+        complete = false;
         return [];
       }
     })
   );
 
-  const detailLinks = [...new Set(detailLinkGroups.flat())];
-
-  if (detailLinks.length === 0) {
-    throw new Error("No Zündfunk entries found in the BR programme calendar.");
-  }
-
+  // Each calendar page also shows the neighbouring days, hence the Set.
   const parsed = await Promise.all(
-    detailLinks.map(async (detailUrl) => {
+    [...new Set(broadcastUrls.flat())].map(async (url) => {
       try {
-        return await parseDetailPage(detailUrl);
+        const episode = parseBroadcastPage(await fetchHtml(url), url);
+        if (!episode) console.warn(`No broadcast date/time found on ${url}`);
+        return episode;
       } catch (error) {
-        console.warn(`Could not read Zündfunk detail page ${detailUrl}:`, error);
+        console.warn(`Could not read Zündfunk broadcast ${url}:`, error);
+        complete = false;
         return null;
       }
     })
   );
 
-  return parsed
-    .filter((episode): episode is Episode => episode !== null)
-    .filter((episode) => targetDateSet.has(episode.date))
-    .filter((episode) => episode.hasAired)
-    .sort((a, b) =>
-      b.date.localeCompare(a.date) || b.startTime.localeCompare(a.startTime)
-    )
+  const episodes = parsed
+    .filter((episode) => episode !== null)
+    .filter((episode) => episode.hasAired && dates.includes(episode.date))
+    .sort((a, b) => b.id.localeCompare(a.id))
     .slice(0, MAX_EPISODES);
-}
 
-export const fetchEpisodes = getEpisodes;
+  if (episodes.length === 0) {
+    throw new Error("No Zündfunk episodes found; has the BR markup changed?");
+  }
+
+  return { episodes, complete };
+}

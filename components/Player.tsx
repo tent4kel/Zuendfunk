@@ -24,17 +24,6 @@ type PlayerProps = {
 const SAVE_INTERVAL_SECONDS = 5;
 const RESUME_REWIND_SECONDS = 5;
 
-function getBaseSource(source: string): string {
-  return source
-    .replace(/\/master\.m3u8(?:\?.*)?$/, "")
-    .replace(/\/index-a1\.m3u8(?:\?.*)?$/, "")
-    .replace(/\/$/, "");
-}
-
-function getMediaPlaylistSource(source: string): string {
-  return `${getBaseSource(source)}/index-a1.m3u8`;
-}
-
 function formatTime(totalSeconds: number): string {
   const seconds = Math.max(0, Math.floor(totalSeconds || 0));
   const minutes = Math.floor(seconds / 60);
@@ -96,9 +85,8 @@ export default function Player({
       return;
     }
 
-    const mediaPlaylistSource = getMediaPlaylistSource(src);
     const sourceKey =
-      `${episodeId}:${mediaPlaylistSource}:${startOffsetSeconds}`;
+      `${episodeId}:${src}:${startOffsetSeconds}`;
 
     const previousSourceKey = currentSourceKeyRef.current;
 
@@ -161,7 +149,7 @@ export default function Player({
       setIsReady(false);
 
       console.error("Audio playback error", {
-        source: mediaPlaylistSource,
+        source: src,
         errorCode: audio.error?.code,
         errorMessage: audio.error?.message
       });
@@ -207,7 +195,7 @@ export default function Player({
       /*
        * Safari and iOS use AVFoundation’s native HLS support.
        */
-      audio.src = mediaPlaylistSource;
+      audio.src = src;
       audio.load();
     } else if (Hls.isSupported()) {
       /*
@@ -222,12 +210,12 @@ export default function Player({
       hlsRef.current = hls;
 
       hls.on(Hls.Events.MEDIA_ATTACHED, () => {
-        hls.loadSource(mediaPlaylistSource);
+        hls.loadSource(src);
       });
 
       hls.on(Hls.Events.ERROR, (_event, data) => {
         console.error("HLS playback error", {
-          source: mediaPlaylistSource,
+          source: src,
           type: data.type,
           details: data.details,
           fatal: data.fatal,
@@ -538,7 +526,9 @@ export default function Player({
 
   return (
     <div className="customPlayer">
-      <audio ref={audioRef} preload="metadata" />
+      {/* Joined playlists come from this site while their segments come from
+          BR's CDN. Chrome's native HLS player only allows that with CORS. */}
+      <audio ref={audioRef} preload="metadata" crossOrigin="anonymous" />
 
       <div className="timelineGroup">
         <input
