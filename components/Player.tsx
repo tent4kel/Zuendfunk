@@ -11,6 +11,9 @@ export type PlaybackState = {
 type PlayerProps = {
   src: string;
   episodeId: string;
+  title: string;
+  artist?: string;
+  artworkUrl?: string;
   startOffsetSeconds?: number;
   resumePositionSeconds?: number;
   playRequest?: number;
@@ -20,17 +23,6 @@ type PlayerProps = {
 
 const SAVE_INTERVAL_SECONDS = 5;
 const RESUME_REWIND_SECONDS = 5;
-
-function getBaseSource(source: string): string {
-  return source
-    .replace(/\/master\.m3u8(?:\?.*)?$/, "")
-    .replace(/\/index-a1\.m3u8(?:\?.*)?$/, "")
-    .replace(/\/$/, "");
-}
-
-function getMediaPlaylistSource(source: string): string {
-  return `${getBaseSource(source)}/index-a1.m3u8`;
-}
 
 function formatTime(totalSeconds: number): string {
   const seconds = Math.max(0, Math.floor(totalSeconds || 0));
@@ -43,6 +35,9 @@ function formatTime(totalSeconds: number): string {
 export default function Player({
   src,
   episodeId,
+  title,
+  artist,
+  artworkUrl,
   startOffsetSeconds = 0,
   resumePositionSeconds = 0,
   playRequest = 0,
@@ -90,9 +85,8 @@ export default function Player({
       return;
     }
 
-    const mediaPlaylistSource = getMediaPlaylistSource(src);
     const sourceKey =
-      `${episodeId}:${mediaPlaylistSource}:${startOffsetSeconds}`;
+      `${episodeId}:${src}:${startOffsetSeconds}`;
 
     const previousSourceKey = currentSourceKeyRef.current;
 
@@ -155,7 +149,7 @@ export default function Player({
       setIsReady(false);
 
       console.error("Audio playback error", {
-        source: mediaPlaylistSource,
+        source: src,
         errorCode: audio.error?.code,
         errorMessage: audio.error?.message
       });
@@ -201,7 +195,7 @@ export default function Player({
       /*
        * Safari and iOS use AVFoundation’s native HLS support.
        */
-      audio.src = mediaPlaylistSource;
+      audio.src = src;
       audio.load();
     } else if (Hls.isSupported()) {
       /*
@@ -216,12 +210,12 @@ export default function Player({
       hlsRef.current = hls;
 
       hls.on(Hls.Events.MEDIA_ATTACHED, () => {
-        hls.loadSource(mediaPlaylistSource);
+        hls.loadSource(src);
       });
 
       hls.on(Hls.Events.ERROR, (_event, data) => {
         console.error("HLS playback error", {
-          source: mediaPlaylistSource,
+          source: src,
           type: data.type,
           details: data.details,
           fatal: data.fatal,
@@ -348,6 +342,32 @@ export default function Player({
 
       setPosition(currentPosition);
 
+      if (
+        typeof navigator !== "undefined" &&
+        "mediaSession" in navigator
+      ) {
+        const duration =
+          episodeDurationSeconds > 0
+            ? episodeDurationSeconds
+            : audio.duration - startOffsetSeconds;
+
+        if (
+          Number.isFinite(duration) &&
+          duration > 0 &&
+          currentPosition <= duration
+        ) {
+          try {
+            navigator.mediaSession.setPositionState({
+              duration,
+              playbackRate: audio.playbackRate,
+              position: currentPosition
+            });
+          } catch {
+            // Position state is best-effort; ignore unsupported states.
+          }
+        }
+      }
+
       const wholeSecond = Math.floor(currentPosition);
 
       if (
@@ -387,7 +407,58 @@ export default function Player({
 
       window.removeEventListener("pagehide", saveProgress);
     };
-  }, [episodeId, startOffsetSeconds]);
+  }, [episodeId, startOffsetSeconds, episodeDurationSeconds]);
+
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !("mediaSession" in navigator)) {
+      return;
+    }
+
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title,
+      artist: artist ?? "",
+      album: "Zündfunk",
+      artwork: artworkUrl
+        ? [{ src: artworkUrl, sizes: "512x512" }]
+        : []
+    });
+  }, [episodeId, title, artist, artworkUrl]);
+
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !("mediaSession" in navigator)) {
+      return;
+    }
+
+    navigator.mediaSession.playbackState = isPlaying
+      ? "playing"
+      : "paused";
+  }, [isPlaying]);
+
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !("mediaSession" in navigator)) {
+      return;
+    }
+
+    const mediaSession = navigator.mediaSession;
+
+    mediaSession.setActionHandler("play", () => togglePlayback());
+    mediaSession.setActionHandler("pause", () => togglePlayback());
+    mediaSession.setActionHandler("seekbackward", () => skip(-15));
+    mediaSession.setActionHandler("seekforward", () => skip(30));
+    mediaSession.setActionHandler("seekto", (details) => {
+      if (typeof details.seekTime === "number") {
+        seek(details.seekTime - startOffsetSeconds);
+      }
+    });
+
+    return () => {
+      mediaSession.setActionHandler("play", null);
+      mediaSession.setActionHandler("pause", null);
+      mediaSession.setActionHandler("seekbackward", null);
+      mediaSession.setActionHandler("seekforward", null);
+      mediaSession.setActionHandler("seekto", null);
+    };
+  }, [startOffsetSeconds, episodeDurationSeconds]);
 
   function togglePlayback() {
     const audio = audioRef.current;
@@ -455,7 +526,9 @@ export default function Player({
 
   return (
     <div className="customPlayer">
-      <audio ref={audioRef} preload="metadata" />
+      {/* Joined playlists come from this site while their segments come from
+          BR's CDN. Chrome's native HLS player only allows that with CORS. */}
+      <audio ref={audioRef} preload="metadata" crossOrigin="anonymous" />
 
       <div className="timelineGroup">
         <input

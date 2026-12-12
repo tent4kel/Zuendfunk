@@ -1,6 +1,6 @@
 # Zündfunk Direkt
 
-Minimaler Next.js/Vercel-Player für die neuesten Zündfunk-Sendungen.
+Minimaler, bildschirmfüllender Next.js/Vercel-Player für die neuesten Zündfunk-Sendungen.
 
 ## Lokal starten
 
@@ -22,16 +22,24 @@ Es werden keine Environment Variables benötigt.
 
 ## Funktionsweise
 
-- `/api/episodes` lädt die BR-Wochenübersicht serverseitig.
-- Datum, Sendezeit, Titel und Moderation werden aus dem Seitentext gelesen.
-- Detailseiten liefern, sofern vorhanden, `og:image` und Beschreibung.
-- Der HLS-Archivlink wird aus Datum und Berliner Sommer-/Winterzeit erzeugt.
-- Safari spielt HLS nativ; andere moderne Browser verwenden `hls.js`.
+- `/api/episodes` liest aus dem BR-Programmkalender die Zündfunk-Sendungen der letzten zehn Tage und lädt deren Detailseiten.
+- Datum, Sendezeit, Titel, Moderation und Bild stammen aus den dafür vorgesehenen Elementen der Detailseite (`lib/br.ts`).
+- Die Antwort wird bis 20:00 Uhr gecacht. Konnten einzelne BR-Seiten nicht geladen werden, nur fünf Minuten.
+- BR archiviert das Programm in Stundenblöcken. Die Links werden aus Datum und Berliner Sommer-/Winterzeit erzeugt (`lib/stream.ts`).
+- Sendungen über mehrere Stunden werden von `/api/stream` zu einer durchgehenden Playlist verbunden.
+- Browser mit eigener HLS-Unterstützung (Safari, neuere Chrome-Versionen) spielen nativ; andere verwenden `hls.js`.
+
+## Tests
+
+```bash
+npm test
+```
+
+Benötigt Node.js 22.18 oder neuer.
 
 ## Bekannte Grenzen
 
-Der Archivlink ist eine nicht dokumentierte BR-URL-Konvention. Falls BR das Schema oder das HTML ändert, muss `lib/br.ts` angepasst werden. Die Datei beginnt um 19:00 Uhr, während Zündfunk meistens um 19:04 oder 19:05 Uhr startet.
-
+Der Archivlink ist eine nicht dokumentierte BR-URL-Konvention. Ändert BR das Schema, muss `lib/stream.ts` angepasst werden, bei geändertem HTML `lib/br.ts`.
 
 ## Playback behavior
 
@@ -40,3 +48,13 @@ BR archive URLs represent complete hourly streams. The app uses the real schedul
 ## Playback resume
 
 Playback progress is stored locally in the browser. Clicking an episode resumes five seconds before the last saved position. Progress entries are automatically removed when an episode is no longer present in BR's current episode list.
+
+
+## Interface
+
+- Maximal sechs Sendungen in einem 2 × 3 Raster
+- Großer, dauerhaft sichtbarer Player ohne Seitennavigation
+- Eigene Play/Pause- und Sprungsteuerung
+- Fortschrittsanzeige und automatisches Fortsetzen
+- Disclaimer und BR-Link im Info-Dialog
+- Auf normalen Desktop- und Smartphone-Displays ohne Scrollen ausgelegt
