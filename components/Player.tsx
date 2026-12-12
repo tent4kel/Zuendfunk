@@ -1,8 +1,13 @@
 "use client";
 
 import Hls from "hls.js";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties
+} from "react";
 
 export type PlaybackState = {
   position: number;
@@ -552,49 +557,43 @@ export default function Player({
     setPosition(boundedPosition);
   }
 
+  const timelineMax = Math.max(1, displayDuration);
+  const timelineValue = Math.min(position, timelineMax);
+
   return (
-    <div className="customPlayer">
+    <div className="glassPill" role="group" aria-label={`Player: ${title}`}>
       {/* Joined playlists come from this site while their segments come from
           BR's CDN. Chrome's native HLS player only allows that with CORS. */}
       <audio ref={audioRef} preload="metadata" crossOrigin="anonymous" />
 
-      <div className="timelineGroup">
-        <input
-          className="timeline"
-          type="range"
-          min="0"
-          max={Math.max(1, displayDuration)}
-          step="1"
-          value={Math.min(
-            position,
-            Math.max(1, displayDuration)
-          )}
-          onChange={(event) =>
-            seek(Number(event.target.value))
-          }
-          aria-label="Wiedergabeposition"
-          disabled={!isReady}
-        />
-
-        <div className="timelineTimes">
-          <span>{formatTime(position)}</span>
-
-          <span>
-            {episodeDurationSeconds
-              ? formatTime(episodeDurationSeconds)
-              : "–:––"}
-          </span>
-        </div>
+      <div className="pillArtwork">
+        {artworkUrl ? <img src={artworkUrl} alt="" /> : <span>Z</span>}
       </div>
 
-      {/* Rendered into <body>: the card's overflow and filter styles would
-          otherwise clip the pill and break its fixed position. */}
-      {createPortal(
-        <div
-          className="glassPill"
-          role="group"
-          aria-label="Wiedergabesteuerung"
-        >
+      <div className="pillTitle">{title}</div>
+
+      <input
+        className="timeline"
+        type="range"
+        min="0"
+        max={timelineMax}
+        step="1"
+        value={timelineValue}
+        style={
+          {
+            "--played": `${(timelineValue / timelineMax) * 100}%`
+          } as CSSProperties
+        }
+        onChange={(event) => seek(Number(event.target.value))}
+        aria-label="Wiedergabeposition"
+        aria-valuetext={`${formatTime(position)} von ${formatTime(displayDuration)}`}
+        disabled={!isReady}
+      />
+
+      <div className="pillControls">
+        <span className="pillTime">{formatTime(position)}</span>
+
+        <div className="pillButtons">
           <button
             type="button"
             onClick={() => skip(-15)}
@@ -631,9 +630,14 @@ export default function Player({
           >
             <SkipIcon seconds={30} direction="forward" />
           </button>
-        </div>,
-        document.body
-      )}
+        </div>
+
+        <span className="pillTime">
+          {episodeDurationSeconds
+            ? formatTime(episodeDurationSeconds)
+            : "–:––"}
+        </span>
+      </div>
     </div>
   );
 }

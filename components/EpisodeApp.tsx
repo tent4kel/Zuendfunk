@@ -108,51 +108,42 @@ export default function EpisodeApp() {
           const isFinished = duration > 0 && savedPosition >= duration - 30;
           const isSelected = selected.id === episode.id;
           const progress = duration > 0 ? Math.min(100, (savedPosition / duration) * 100) : 0;
-          const cardStateClass = hasResume ? "resumable" : "";
+          // The selected episode shows its progress in the player instead.
+          const showProgress = hasResume && !isSelected;
 
           return (
-            <article key={episode.id} className={`episodeCard ${isSelected ? "active" : ""} ${isFinished ? "finished" : ""} ${cardStateClass}`}>
+            <article key={episode.id} className={`episodeCard ${isSelected ? "active" : ""} ${isFinished ? "finished" : ""} ${showProgress ? "resumable" : ""}`}>
               <button
                 type="button"
                 className="episodeHeader"
                 onClick={() => selectAndPlay(episode)}
-                aria-expanded={isSelected}
-                aria-controls={`episode-panel-${episode.id}`}
+                aria-current={isSelected ? "true" : undefined}
                 aria-label={`${episode.title} ${isFinished ? "erneut abspielen" : hasResume ? "fortsetzen" : "abspielen"}`}
               >
                 <span className="episodeMeta">{formatDate(episode.date)} · {episode.startTime}</span>
                 <span className="episodeTitle">{episode.title}</span>
                 {episode.presenters ? <span className="episodePresenters">{episode.presenters}</span> : null}
-                {hasResume && !isSelected ? <span className="cardProgress" style={{ "--progress": progress } as React.CSSProperties} /> : null}
+                {showProgress ? <span className="cardProgress" style={{ "--progress": progress } as React.CSSProperties} /> : null}
               </button>
 
-              {isSelected ? (
-                <div id={`episode-panel-${episode.id}`} className="episodeExpanded">
-                  <div className="playerIdentity">
-                    <div className="playerArtwork">
-                      {episode.imageUrl ? <img src={episode.imageUrl} alt="" /> : <span>Z</span>}
-                    </div>
-                  </div>
-
-                  <Player
-                    key={episode.streamUrl}
-                    src={episode.streamUrl}
-                    episodeId={episode.id}
-                    title={episode.title}
-                    artist={episode.presenters}
-                    artworkUrl={episode.imageUrl}
-                    startOffsetSeconds={episodeStartOffset(episode.startTime)}
-                    resumePositionSeconds={savedPosition}
-                    episodeDurationSeconds={duration}
-                    playRequest={playRequest}
-                    onProgress={(position) => saveProgress(episode.id, position)}
-                  />
-                </div>
-              ) : null}
             </article>
           );
         })}
       </section>
+
+      <Player
+        key={selected.streamUrl}
+        src={selected.streamUrl}
+        episodeId={selected.id}
+        title={selected.title}
+        artist={selected.presenters}
+        artworkUrl={selected.imageUrl}
+        startOffsetSeconds={episodeStartOffset(selected.startTime)}
+        resumePositionSeconds={playback[selected.id]?.position ?? 0}
+        episodeDurationSeconds={episodeDuration(selected.startTime, selected.endTime)}
+        playRequest={playRequest}
+        onProgress={(position) => saveProgress(selected.id, position)}
+      />
     </div>
   );
 }
