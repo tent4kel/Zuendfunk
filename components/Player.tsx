@@ -2,6 +2,7 @@
 
 import Hls from "hls.js";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 export type PlaybackState = {
   position: number;
@@ -30,6 +31,33 @@ function formatTime(totalSeconds: number): string {
   const remainder = seconds % 60;
 
   return `${minutes}:${String(remainder).padStart(2, "0")}`;
+}
+
+function SkipIcon({
+  seconds,
+  direction
+}: {
+  seconds: number;
+  direction: "back" | "forward";
+}) {
+  return (
+    <svg viewBox="0 0 32 32" aria-hidden="true">
+      {/* Open circle with an arrowhead at the top, mirrored for "back". */}
+      <g transform={direction === "back" ? "matrix(-1 0 0 1 32 0)" : undefined}>
+        <path
+          d="M22.5 7.74A11.5 11.5 0 1 1 16 5.5"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+        />
+        <path d="M15.4 1.5v8l5.4-4Z" />
+      </g>
+      <text x="16" y="20.8" textAnchor="middle">
+        {seconds}
+      </text>
+    </svg>
+  );
 }
 
 export default function Player({
@@ -559,71 +587,53 @@ export default function Player({
         </div>
       </div>
 
-      <div className="transport">
-        <button
-          type="button"
-          onClick={() => skip(-15)}
-          aria-label="15 Sekunden zurück"
-          disabled={!isReady}
+      {/* Rendered into <body>: the card's overflow and filter styles would
+          otherwise clip the pill and break its fixed position. */}
+      {createPortal(
+        <div
+          className="glassPill"
+          role="group"
+          aria-label="Wiedergabesteuerung"
         >
-          ← 15
-        </button>
+          <button
+            type="button"
+            onClick={() => skip(-15)}
+            aria-label="15 Sekunden zurück"
+            disabled={!isReady}
+          >
+            <SkipIcon seconds={15} direction="back" />
+          </button>
 
-        <button
-          type="button"
-          className="primaryControl"
-          onClick={togglePlayback}
-          aria-label={isPlaying ? "Pause" : "Abspielen"}
-          disabled={!isReady}
-        >
-          {isPlaying ? (
-            <svg
-              viewBox="0 0 32 32"
-              className="controlIcon"
-              role="img"
-              aria-hidden="true"
-            >
-              <rect
-                x="10"
-                y="8"
-                width="4"
-                height="16"
-                rx="2"
-                fill="currentColor"
-              />
-              <rect
-                x="18"
-                y="8"
-                width="4"
-                height="16"
-                rx="2"
-                fill="currentColor"
-              />
+          <button
+            type="button"
+            className="pillPlay"
+            onClick={togglePlayback}
+            aria-label={isPlaying ? "Pause" : "Abspielen"}
+            disabled={!isReady}
+          >
+            <svg viewBox="0 0 32 32" aria-hidden="true">
+              {isPlaying ? (
+                <>
+                  <rect x="7.5" y="6" width="6" height="20" rx="1.8" />
+                  <rect x="18.5" y="6" width="6" height="20" rx="1.8" />
+                </>
+              ) : (
+                <path d="M9 7.2v17.6a1.6 1.6 0 0 0 2.44 1.36l14.2-8.8a1.6 1.6 0 0 0 0-2.72l-14.2-8.8A1.6 1.6 0 0 0 9 7.2Z" />
+              )}
             </svg>
-          ) : (
-            <svg
-              viewBox="0 0 32 32"
-              className="controlIcon"
-              role="img"
-              aria-hidden="true"
-            >
-              <path
-                d="M12 8 L24 16 L12 24 Z"
-                fill="currentColor"
-              />
-            </svg>
-          )}
-        </button>
+          </button>
 
-        <button
-          type="button"
-          onClick={() => skip(30)}
-          aria-label="30 Sekunden vor"
-          disabled={!isReady}
-        >
-          → 30
-        </button>
-      </div>
+          <button
+            type="button"
+            onClick={() => skip(30)}
+            aria-label="30 Sekunden vor"
+            disabled={!isReady}
+          >
+            <SkipIcon seconds={30} direction="forward" />
+          </button>
+        </div>,
+        document.body
+      )}
     </div>
   );
 }

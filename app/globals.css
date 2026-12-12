@@ -7,6 +7,10 @@
   --muted: #929297;
   --accent: #1814ff;
   --radius: 18px;
+  --pill-height: 68px;
+  --pill-bottom: max(18px, calc(env(safe-area-inset-bottom) + 4px));
+  /* Room below the list so that the last episode can scroll clear of the pill. */
+  --pill-clearance: calc(var(--pill-bottom) + var(--pill-height) + 20px);
 }
 
 * { box-sizing: border-box; }
@@ -31,10 +35,10 @@ button:focus-visible {
 }
 
 .shell {
-  width: min(1180px, calc(100% - 24px));
+  width: min(1180px, calc(100% - 24px - env(safe-area-inset-left) - env(safe-area-inset-right)));
   min-height: 100dvh;
   margin: 0 auto;
-  padding: 12px 0 24px;
+  padding: calc(12px + env(safe-area-inset-top)) 0 var(--pill-clearance);
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   gap: 16px;
@@ -184,8 +188,7 @@ background:var(--accent);
 }
 .episodeExpanded {
   grid-template-areas:
-    "timeline timeline"
-    "artwork transport";
+    "artwork timeline";
 }
 .episodeExpanded .playerIdentity {
   grid-area: artwork;
@@ -198,11 +201,7 @@ background:var(--accent);
 }
 .episodeExpanded .timelineGroup {
   grid-area: timeline;
-}
-.episodeExpanded .transport {
-  grid-area: transport;
   align-self: center;
-  margin-top: 0;
 }
 .episodeExpanded .playerIdentity {
   grid-template-columns: 1fr;
@@ -225,48 +224,74 @@ background:var(--accent);
 .timelineGroup { min-width: 0; }
 .timeline { display: block; width: 100%; height: 6px; accent-color: var(--accent); cursor: pointer; }
 .timelineTimes { display: flex; justify-content: space-between; margin-top: 8px; color: var(--muted); font-variant-numeric: tabular-nums; font-size: .80rem; }
-.transport { margin-top: 8px; display: flex; align-items: center; justify-content: center; gap: clamp(24px, 4.5vw, 56px); }
-.transport button {
-  color: var(--muted);
-  width: 32px;
-  height: 32px;
+
+/* Floating transport controls */
+.glassPill {
+  position: fixed;
+  z-index: 5;
+  left: 50%;
+  bottom: var(--pill-bottom);
+  transform: translateX(-50%);
+  height: var(--pill-height);
+  padding: 0 14px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-radius: 999px;
+  color: #fff;
+  background:
+    linear-gradient(180deg, rgba(255,255,255,.16), rgba(255,255,255,.05) 45%, rgba(255,255,255,.1)),
+    rgba(44,44,50,.38);
+  -webkit-backdrop-filter: blur(18px) saturate(190%) brightness(1.15);
+  backdrop-filter: blur(18px) saturate(190%) brightness(1.15);
+  box-shadow:
+    0 14px 40px rgba(0,0,0,.55),
+    0 2px 8px rgba(0,0,0,.35),
+    inset 0 0 14px rgba(255,255,255,.07);
+}
+/* Light catching the rim: bright at two opposite corners, faint between. */
+.glassPill::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  padding: 1px;
+  border-radius: inherit;
+  background: linear-gradient(125deg, rgba(255,255,255,.75), rgba(255,255,255,.14) 30%, rgba(255,255,255,.08) 65%, rgba(255,255,255,.5));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  pointer-events: none;
+}
+.glassPill button {
+  width: 56px;
+  height: 56px;
+  padding: 0;
   border: 0;
   border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: inherit;
   background: transparent;
   cursor: pointer;
-  font-size: .85rem;
-  display: grid;
-  place-items: center;
-  line-height: 1;
-  transition: none;
+  touch-action: manipulation;
+  transition: background-color .25s ease, transform .25s ease, opacity .2s ease;
 }
-.transport button:not(.primaryControl):hover,
-.transport button:not(.primaryControl):active {
-  background: transparent;
+.glassPill svg { width: 32px; height: 32px; display: block; fill: currentColor; }
+.glassPill .pillPlay svg { width: 36px; height: 36px; }
+.glassPill text { font-size: 10.5px; font-weight: 700; }
+.glassPill button:active { background: rgba(255,255,255,.2); transform: scale(.92); transition-duration: .05s; }
+.glassPill button:focus-visible { outline: 2px solid #fff; outline-offset: -3px; }
+.glassPill button:disabled { opacity: .35; cursor: wait; }
+@media (hover: hover) {
+  .glassPill button:enabled:hover:not(:active) { background: rgba(255,255,255,.1); }
 }
-.transport button small { font-size: .55rem; margin-left: -4px; }
-.transport button svg { width: 30px; height: 30px; display: block; fill: currentColor; }
-.transport .primaryControl {
-  width: 52px;
-  height: 52px;
-  background: var(--text);
-  color: #101012;
-  font-size: 0;
-  font-weight: 900;
-  display: grid;
-  place-items: center;
-  transition: background-color .15s ease, transform .15s ease;
+@media (prefers-reduced-transparency: reduce) {
+  .glassPill { background: #2c2c31; -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
-.transport .primaryControl:hover,
-.transport .primaryControl:active {
-  background: var(--text);
-  transform: none;
+@media (prefers-reduced-motion: reduce) {
+  .glassPill button { transition: none; }
+  .glassPill button:active { transform: none; }
 }
-.transport .primaryControl .controlIcon {
-  width: 24px;
-  height: 24px;
-}
-.transport button:disabled { opacity: .35; cursor: wait; }
 
 .status { height: 100%; display: grid; place-items: center; color: var(--muted); }
 .modalBackdrop { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: 20px; background: rgba(0,0,0,.68); backdrop-filter: blur(10px); }
@@ -277,7 +302,7 @@ background:var(--accent);
 .modalClose { position: absolute; top: 14px; right: 14px; width: 30px; height: 30px; border-radius: 50%; font-size: 1.1rem; }
 
 @media (max-width: 760px) {
-  .shell { width: min(100% - 16px, 680px); padding: 8px 0 20px; gap: 12px; }
+  .shell { width: min(100% - 16px - env(safe-area-inset-left) - env(safe-area-inset-right), 680px); padding: calc(8px + env(safe-area-inset-top)) 0 var(--pill-clearance); gap: 12px; }
   .header { min-height: 36px; }
   .brand span { font-size: 1.35rem; }
   .brand small { font-size: .7rem; }
@@ -297,15 +322,10 @@ background:var(--accent);
   .playerCopy p { font-size: .82rem; }
   .nowPlaying { font-size: .7rem; }
   .timelineTimes { margin-top: 7px; font-size: .74rem; }
-  .transport { margin-top: 6px; gap: 28px; }
-  .transport button { width: 36px; height: 36px; }
-  .transport button svg { width: 28px; height: 28px; }
-  .transport .primaryControl { width: 48px; height: 48px; }
-  .transport .primaryControl .controlIcon { width: 22px; height: 22px; }
 }
 
 @media (max-height: 670px) {
-  .shell { padding-top: 8px; padding-bottom: 16px; gap: 10px; }
+  .shell { padding-top: calc(8px + env(safe-area-inset-top)); gap: 10px; }
   .header { min-height: 32px; }
   .appGrid { gap: 10px; }
   .episodeGrid { gap: 10px; }
@@ -321,9 +341,4 @@ background:var(--accent);
   .playerCopy p { font-size: .82rem; }
   .nowPlaying { font-size: .7rem; }
   .timelineTimes { margin-top: 7px; font-size: .74rem; }
-  .transport { margin-top: 6px; gap: 28px; }
-  .transport button { width: 36px; height: 36px; }
-  .transport button svg { width: 28px; height: 28px; }
-  .transport .primaryControl { width: 48px; height: 48px; }
-  .transport .primaryControl .controlIcon { width: 22px; height: 22px; }
 }
