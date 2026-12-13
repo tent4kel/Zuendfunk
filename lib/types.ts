@@ -5,6 +5,7 @@ export type Episode = {
   endTime: string;
   title: string;
   presenters?: string;
+  description?: string;
   detailUrl?: string;
   imageUrl?: string;
   streamUrl: string;

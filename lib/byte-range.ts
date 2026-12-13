@@ -42,55 +42,112 @@ export function sizeFromEtag(etag: string | null): number | null {
   return match ? parseInt(match[1], 16) : null;
 }
 
-/** Replaces `expected` at `offset` with `bytes`, if the file holds `expected`. */
+/** Replaces `expected` at `offset` with `bytes`. */
 export type Patch = { offset: number; expected: Uint8Array; bytes: Uint8Array };
 
+export type Edits = {
+  /** How many bytes from the start of the file `plan` needs to see. */
+  headLength: number;
+  /** Decides the patches once the first `headLength` bytes have arrived. */
+  plan: (head: Uint8Array) => Patch[];
+  /** Bytes added after the end of the file. */
+  suffix: Uint8Array;
+};
+
+function concat(a: Uint8Array, b: Uint8Array): Uint8Array {
+  if (a.length === 0) return b;
+  const joined = new Uint8Array(a.length + b.length);
+  joined.set(a);
+  joined.set(b, a.length);
+  return joined;
+}
+
 /**
- * Passes on bytes `start` to `end` of `body`, overwriting the bytes covered
- * by `patches`. Stops reading `body` as soon as the range has been sent.
+ * Yields `body`, which must be `size` bytes long, with `edits` applied.
+ * A chunk never ends inside a patch, so each patch is checked and applied
+ * as a whole. Throws if the original bytes are not the expected ones: the
+ * client has been promised the edited length, so a silent fallback would
+ * corrupt the file.
  */
-export function sliceBody(
+export async function* editedChunks(
   body: ReadableStream<Uint8Array>,
-  { start, end }: ByteRange,
-  patches: Patch[] = []
-): ReadableStream<Uint8Array> {
+  size: number,
+  edits: Edits
+): AsyncGenerator<Uint8Array> {
   const reader = body.getReader();
   let position = 0;
+  let carry: Uint8Array = new Uint8Array(0);
+  let patches: Patch[] | null = null;
 
-  // Hold back the start of the file until every patched byte has arrived,
-  // so that each patch is checked and applied as a whole.
-  const headLength = Math.max(0, ...patches.map((p) => p.offset + p.bytes.length));
-
-  async function read(): Promise<ReadableStreamReadResult<Uint8Array>> {
-    const head: Uint8Array[] = [];
-    let length = 0;
-
+  try {
     while (true) {
       const { done, value } = await reader.read();
-      if (done || position > 0 || length + value.length >= headLength) {
-        if (head.length === 0) return done ? { done, value: undefined } : { done, value };
-        if (!done) head.push(value);
-        const joined = new Uint8Array(length + (done ? 0 : value.length));
-        let offset = 0;
-        for (const chunk of head) {
-          joined.set(chunk, offset);
-          offset += chunk.length;
+      if (done) break;
+
+      const chunk = concat(carry, value);
+      const chunkEnd = position + chunk.length;
+
+      if (patches === null) {
+        if (chunkEnd < edits.headLength) {
+          carry = chunk;
+          continue;
         }
-        return { done: false, value: joined };
+        patches = edits.plan(chunk.subarray(0, edits.headLength));
       }
-      head.push(value);
-      length += value.length;
+
+      let cut = chunk.length;
+      for (const patch of patches) {
+        const patchEnd = patch.offset + patch.bytes.length;
+        if (patch.offset < chunkEnd && patchEnd > chunkEnd) {
+          cut = Math.min(cut, Math.max(0, patch.offset - position));
+        }
+      }
+
+      const part = chunk.slice(0, cut);
+      carry = chunk.slice(cut);
+      applyPatches(part, position, patches);
+      position += cut;
+      if (part.length > 0) yield part;
     }
+
+    if (position + carry.length !== size || patches === null) {
+      throw new Error(`Upstream ended at byte ${position + carry.length} of ${size}`);
+    }
+    applyPatches(carry, position, patches);
+    if (carry.length > 0) yield carry;
+    if (edits.suffix.length > 0) yield edits.suffix;
+  } finally {
+    await reader.cancel().catch(() => {});
   }
+}
+
+function applyPatches(part: Uint8Array, offset: number, patches: Patch[]) {
+  for (const patch of patches) {
+    const from = patch.offset - offset;
+    if (from < 0 || from + patch.bytes.length > part.length) continue;
+
+    const original = part.subarray(from, from + patch.bytes.length);
+    if (!original.every((byte, i) => byte === patch.expected[i])) {
+      throw new Error(`Unexpected bytes at offset ${patch.offset}`);
+    }
+    part.set(patch.bytes, from);
+  }
+}
+
+/** Streams bytes `start` to `end` of `chunks` and stops reading after them. */
+export function rangeStream(
+  chunks: AsyncGenerator<Uint8Array>,
+  { start, end }: ByteRange
+): ReadableStream<Uint8Array> {
+  let position = 0;
 
   return new ReadableStream<Uint8Array>({
     async pull(controller) {
       while (true) {
-        const { done, value } = await read();
+        const { done, value } = await chunks.next();
 
         if (done) {
-          // The upstream file ended early: fail, so that the client retries.
-          controller.error(new Error(`Upstream ended at byte ${position}`));
+          controller.error(new Error(`File ended at byte ${position}`));
           return;
         }
 
@@ -98,40 +155,19 @@ export function sliceBody(
         position += value.length;
         if (position <= start) continue;
 
-        const from = Math.max(start, chunkStart);
-        const to = Math.min(end + 1, position);
-        let part = value.subarray(from - chunkStart, to - chunkStart);
-
-        for (const patch of patches) {
-          const patchEnd = patch.offset + patch.bytes.length;
-          if (patchEnd <= from || patch.offset >= to) continue;
-          if (!matches(part, from, patch)) continue;
-          if (part.buffer === value.buffer) part = part.slice();
-          for (let i = Math.max(from, patch.offset); i < Math.min(to, patchEnd); i++) {
-            part[i - from] = patch.bytes[i - patch.offset];
-          }
-        }
-
-        controller.enqueue(part);
+        controller.enqueue(
+          value.subarray(Math.max(start, chunkStart) - chunkStart, Math.min(end + 1, position) - chunkStart)
+        );
 
         if (position > end) {
           controller.close();
-          await reader.cancel();
+          await chunks.return(undefined);
         }
         return;
       }
     },
-    async cancel(reason) {
-      await reader.cancel(reason);
+    async cancel() {
+      await chunks.return(undefined);
     }
   });
-}
-
-function matches(part: Uint8Array, from: number, patch: Patch): boolean {
-  const first = Math.max(from, patch.offset);
-  const last = Math.min(from + part.length, patch.offset + patch.bytes.length);
-  for (let i = first; i < last; i++) {
-    if (part[i - from] !== patch.expected[i - patch.offset]) return false;
-  }
-  return true;
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseRange, sizeFromEtag, sliceBody } from "../lib/byte-range.ts";
+import { editedChunks, parseRange, rangeStream, sizeFromEtag, type Edits } from "../lib/byte-range.ts";
 
 test("parses the forms of Range header that players send", () => {
   assert.equal(parseRange(null, 100), null);
@@ -39,22 +39,38 @@ async function collect(stream: ReadableStream<Uint8Array>) {
 }
 
 const file = () => streamOf([[0, 1, 2], [3, 4, 5, 6], [7, 8, 9]]);
+const none: Edits = { headLength: 0, plan: () => [], suffix: new Uint8Array() };
+
+const read = (edits: Edits, start: number, end: number) =>
+  collect(rangeStream(editedChunks(file(), 10, edits), { start, end }));
 
 test("passes on exactly the requested bytes across chunk borders", async () => {
-  assert.deepEqual(await collect(sliceBody(file(), { start: 2, end: 7 })), [2, 3, 4, 5, 6, 7]);
-  assert.deepEqual(await collect(sliceBody(file(), { start: 0, end: 9 })), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
-  assert.deepEqual(await collect(sliceBody(file(), { start: 9, end: 9 })), [9]);
+  assert.deepEqual(await read(none, 2, 7), [2, 3, 4, 5, 6, 7]);
+  assert.deepEqual(await read(none, 0, 9), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  assert.deepEqual(await read(none, 9, 9), [9]);
 });
 
-test("patches bytes only where the original matches", async () => {
-  const patch = { offset: 1, expected: new Uint8Array([1, 2, 3]), bytes: new Uint8Array([11, 12, 13]) };
-  assert.deepEqual(await collect(sliceBody(file(), { start: 0, end: 4 }, [patch])), [0, 11, 12, 13, 4]);
-  assert.deepEqual(await collect(sliceBody(file(), { start: 2, end: 3 }, [patch])), [12, 13]);
+// The patch spans two chunks of the upstream file, and is planned from the head.
+const edits: Edits = {
+  headLength: 4,
+  plan: (head) => [
+    { offset: 2, expected: new Uint8Array([2, 3, 4]), bytes: new Uint8Array([head[0] + 20, 21, 22]) }
+  ],
+  suffix: new Uint8Array([10, 11])
+};
 
-  const other = { ...patch, expected: new Uint8Array([1, 2, 99]) };
-  assert.deepEqual(await collect(sliceBody(file(), { start: 0, end: 4 }, [other])), [0, 1, 2, 3, 4]);
+test("applies patches across chunk borders and appends the suffix", async () => {
+  assert.deepEqual(await read(edits, 0, 11), [0, 1, 20, 21, 22, 5, 6, 7, 8, 9, 10, 11]);
+  assert.deepEqual(await read(edits, 3, 3), [21]);
+  assert.deepEqual(await read(edits, 9, 10), [9, 10]);
+  assert.deepEqual(await read(edits, 11, 11), [11]);
 });
 
-test("fails when the file ends before the requested range", async () => {
-  await assert.rejects(collect(sliceBody(file(), { start: 5, end: 20 })));
+test("fails instead of sending a different file", async () => {
+  const wrong: Edits = {
+    ...edits,
+    plan: () => [{ offset: 2, expected: new Uint8Array([9, 9]), bytes: new Uint8Array([0, 0]) }]
+  };
+  await assert.rejects(read(wrong, 0, 11));
+  await assert.rejects(collect(rangeStream(editedChunks(file(), 12, none), { start: 0, end: 11 })));
 });

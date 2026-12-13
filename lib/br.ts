@@ -35,9 +35,9 @@ function normalizeText(value: string): string {
   return value.replace(/\s+/g, " ").trim();
 }
 
-// Not cached here: /api/episodes is cached as a whole by the CDN. A second
-// cache underneath would feed outdated pages into that daily refresh.
-async function fetchHtml(url: string): Promise<string> {
+// Not cached by default: /api/episodes is cached as a whole by the CDN. A
+// second cache underneath would feed outdated pages into that daily refresh.
+async function fetchHtml(url: string, revalidate?: number): Promise<string> {
   const response = await fetch(url, {
     headers: {
       Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -46,7 +46,7 @@ async function fetchHtml(url: string): Promise<string> {
         "Mozilla/5.0 (compatible; ZuendfunkDirekt/1.0; +https://zuendfunk.vercel.app)"
     },
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    cache: "no-store"
+    ...(revalidate ? { next: { revalidate } } : { cache: "no-store" as const })
   });
 
   if (!response.ok) {
@@ -123,6 +123,11 @@ function extractTitle($: cheerio.CheerioAPI): string {
   return title || "Zündfunk";
 }
 
+function extractDescription($: cheerio.CheerioAPI): string | undefined {
+  const text = normalizeText($("p.copytext").eq(1).text());
+  return text || undefined;
+}
+
 /** Parses a BR broadcast page ("ausstrahlung-….html"). */
 export function parseBroadcastPage(
   html: string,
@@ -152,11 +157,25 @@ export function parseBroadcastPage(
     endTime,
     title: extractTitle($),
     presenters,
+    description: extractDescription($),
     detailUrl,
     imageUrl: absoluteUrl($('meta[property="og:image"]').attr("content")),
     streamUrl: createStreamUrl(date, startTime, endTime),
     hasAired: berlinDate(date, startTime).getTime() <= Date.now()
   };
+}
+
+const BROADCAST_ID = /ausstrahlung-(\d+)\.html/;
+
+/** BR's ID of a broadcast, from its page URL. */
+export function broadcastId(detailUrl?: string): string | undefined {
+  return detailUrl?.match(BROADCAST_ID)?.[1];
+}
+
+/** One broadcast by BR's ID. Pages are cached for an hour. */
+export async function getBroadcast(id: string): Promise<Episode | null> {
+  const url = `${BR_BASE}/radio/bayern2/programmkalender/ausstrahlung-${id}.html`;
+  return parseBroadcastPage(await fetchHtml(url, 3600), url);
 }
 
 /**

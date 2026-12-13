@@ -9,25 +9,35 @@ function toMinutes(time: string): number {
 
 /**
  * BR archives the station in one-hour recordings that start on the hour.
- * Returns the playlist of every recording the show touches.
+ * Returns every recording the show touches.
  */
+export function hourlyRecordings(
+  date: string,
+  startTime: string,
+  endTime: string
+): { date: string; hour: number }[] {
+  const start = toMinutes(startTime);
+  let end = toMinutes(endTime);
+  if (end <= start) end += 24 * 60;
+
+  const recordings: { date: string; hour: number }[] = [];
+
+  for (let hour = Math.floor(start / 60); hour * 60 < end; hour += 1) {
+    recordings.push({ date: addDays(date, Math.floor(hour / 24)), hour: hour % 24 });
+  }
+
+  return recordings;
+}
+
+/** The playlist of every recording the show touches. */
 export function hourlyPlaylistUrls(
   date: string,
   startTime: string,
   endTime: string
 ): string[] {
-  const start = toMinutes(startTime);
-  let end = toMinutes(endTime);
-  if (end <= start) end += 24 * 60;
-
-  const urls: string[] = [];
-
-  for (let hour = Math.floor(start / 60); hour * 60 < end; hour += 1) {
-    const day = addDays(date, Math.floor(hour / 24));
-    urls.push(`${recordingUrl(day, hour % 24)}/index-a1.m3u8`);
-  }
-
-  return urls;
+  return hourlyRecordings(date, startTime, endTime).map(
+    ({ date: day, hour }) => `${recordingUrl(day, hour)}/index-a1.m3u8`
+  );
 }
 
 /** The MP4 file of the one-hour recording that starts at `hour` on `date`. */

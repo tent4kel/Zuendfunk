@@ -1,47 +1,80 @@
-import { parseRange, sizeFromEtag, sliceBody, type Patch } from "../../../../lib/byte-range";
-import { recordingUrl } from "../../../../lib/stream";
+import { createHash } from "node:crypto";
+import { berlinDate } from "../../../../lib/berlin-time";
+import { getBroadcast } from "../../../../lib/br";
+import { editedChunks, parseRange, rangeStream, sizeFromEtag } from "../../../../lib/byte-range";
+import { buildUdta, m4aEdits } from "../../../../lib/mp4-metadata";
+import { hourlyRecordings, recordingUrl } from "../../../../lib/stream";
 
-// Serves one of BR's one-hour MP4 recordings as an .m4a file that Apple
-// Podcasts can play, e.g. /api/episode/2026-12-12-19.m4a for 19:00–20:00.
-// The audio is passed through unchanged. This route adds what BR's server
-// lacks: a length, byte ranges and an audio content type.
+// Serves a broadcast as an .m4a file that Apple Podcasts can play:
+// /api/episode/<BR broadcast ID>.m4a, or <ID>-2.m4a for the second hour of
+// a longer show. The audio is BR's one-hour recording, passed through
+// unchanged. This route adds what BR's server lacks (a length, byte ranges,
+// an audio content type) and appends tags and artwork.
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
 
-const FILE = /^(\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01]))-([01]\d|2[0-3])\.m4a$/;
-
-const ascii = (text: string) => new TextEncoder().encode(text);
-
-// BR's files start with an "mp42" file type box, which players read as video.
-// The M4A brand has the same length, so no other byte moves.
-const AUDIO_BRAND: Patch = {
-  offset: 0,
-  expected: new Uint8Array([0, 0, 0, 24, ...ascii("ftypmp42"), 0, 0, 0, 0, ...ascii("isommp42")]),
-  bytes: new Uint8Array([0, 0, 0, 24, ...ascii("ftypM4A "), 0, 0, 0, 0, ...ascii("M4A isom")])
-};
+const FILE = /^(\d+)(?:-([2-9]))?\.m4a$/;
 
 async function serve(request: Request, file: string, withBody: boolean) {
   const match = file.match(FILE);
   if (!match) return new Response("Not found", { status: 404 });
 
-  const upstream = await fetch(recordingUrl(match[1], Number(match[2])), {
+  const [, id, partText] = match;
+  const part = Number(partText ?? 1);
+
+  const broadcast = await getBroadcast(id).catch((error) => {
+    console.error(error);
+    return undefined;
+  });
+  if (broadcast === undefined) return new Response("BR not reachable", { status: 502 });
+  if (broadcast === null) return new Response("Not found", { status: 404 });
+
+  const recordings = hourlyRecordings(broadcast.date, broadcast.startTime, broadcast.endTime);
+  const recording = recordings[part - 1];
+  if (!recording) return new Response("Not found", { status: 404 });
+
+  // The cover comes from the CDN-cached artwork route, so that every request
+  // embeds the same bytes and the length of the file stays the same.
+  const artwork = await fetch(new URL(`/api/artwork/${id}.jpg`, request.url), {
+    signal: AbortSignal.timeout(20_000)
+  }).catch(() => null);
+  if (!artwork?.ok) return new Response("Artwork not available", { status: 502 });
+
+  const udta = buildUdta({
+    title: recordings.length > 1
+      ? `${broadcast.title} (Teil ${part}/${recordings.length})`
+      : broadcast.title,
+    artist: broadcast.presenters,
+    albumArtist: "Bayern 2",
+    album: "Zündfunk",
+    date: berlinDate(broadcast.date, broadcast.startTime).toISOString().replace(".000Z", "Z"),
+    genre: "Podcast",
+    description: broadcast.description,
+    cover: { bytes: new Uint8Array(await artwork.arrayBuffer()), type: "jpeg" }
+  });
+
+  const upstream = await fetch(recordingUrl(recording.date, recording.hour), {
     cache: "no-store",
     signal: request.signal
   }).catch(() => null);
 
-  const size = sizeFromEtag(upstream?.headers.get("etag") ?? null);
+  const originalSize = sizeFromEtag(upstream?.headers.get("etag") ?? null);
 
-  if (!upstream?.ok || !upstream.body || size === null) {
+  if (!upstream?.ok || !upstream.body || originalSize === null) {
     await upstream?.body?.cancel();
     return new Response("Recording not available", {
       status: upstream?.status === 404 ? 404 : 502
     });
   }
 
+  const size = originalSize + udta.length;
+  const tagsHash = createHash("sha1").update(udta).digest("hex").slice(0, 12);
+
   const headers = new Headers({
     "Accept-Ranges": "bytes",
     "Content-Type": "audio/x-m4a",
+    ETag: `"${originalSize.toString(16)}-${tagsHash}"`,
     // Browsers may keep it; Vercel's CDN must not store 57 MB responses.
     "Cache-Control": "public, max-age=86400"
   });
@@ -58,12 +91,16 @@ async function serve(request: Request, file: string, withBody: boolean) {
   headers.set("Content-Length", String(end - start + 1));
   if (range) headers.set("Content-Range", `bytes ${start}-${end}/${size}`);
 
-  if (!withBody) await upstream.body.cancel();
+  if (!withBody) {
+    await upstream.body.cancel();
+    return new Response(null, { status: range ? 206 : 200, headers });
+  }
 
-  return new Response(
-    withBody ? sliceBody(upstream.body, { start, end }, [AUDIO_BRAND]) : null,
-    { status: range ? 206 : 200, headers }
-  );
+  const chunks = editedChunks(upstream.body, originalSize, m4aEdits(originalSize, udta));
+  return new Response(rangeStream(chunks, { start, end }), {
+    status: range ? 206 : 200,
+    headers
+  });
 }
 
 type Context = { params: Promise<{ file: string }> };
