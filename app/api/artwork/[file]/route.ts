@@ -1,12 +1,13 @@
 import { SHOW_IMAGE_URL, squareArtwork } from "../../../../lib/artwork";
 import { getBroadcast } from "../../../../lib/br";
 
-// Square artwork for the podcast feed: /api/artwork/show.jpg for the feed
-// itself, /api/artwork/<BR broadcast ID>.jpg for an episode.
+// Square artwork for the podcast feed: /api/artwork/show-v2.jpg for the feed
+// itself, /api/artwork/<BR broadcast ID>-v2.jpg for an episode. The version
+// only changes the URL (see artworkPath in lib/podcast.ts); older URLs keep working.
 
 export const runtime = "nodejs";
 
-const FILE = /^(show|\d+)\.jpg$/;
+const FILE = /^(show|\d+)(?:-v\d+)?\.jpg$/;
 
 type Context = { params: Promise<{ file: string }> };
 
@@ -38,6 +39,7 @@ export async function GET(_request: Request, { params }: Context) {
     return new Response(Buffer.from(jpeg), {
       headers: {
         "Content-Type": "image/jpeg",
+        "Content-Length": String(jpeg.length),
         "Cache-Control": "public, max-age=86400, s-maxage=2592000"
       }
     });

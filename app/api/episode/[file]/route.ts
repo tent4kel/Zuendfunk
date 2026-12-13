@@ -3,6 +3,7 @@ import { berlinDate } from "../../../../lib/berlin-time";
 import { getBroadcast } from "../../../../lib/br";
 import { editedChunks, parseRange, rangeStream, sizeFromEtag } from "../../../../lib/byte-range";
 import { buildUdta, m4aEdits } from "../../../../lib/mp4-metadata";
+import { artworkPath } from "../../../../lib/podcast";
 import { hourlyRecordings, recordingUrl } from "../../../../lib/stream";
 
 // Serves a broadcast as an .m4a file that Apple Podcasts can play:
@@ -36,7 +37,7 @@ async function serve(request: Request, file: string, withBody: boolean) {
 
   // The cover comes from the CDN-cached artwork route, so that every request
   // embeds the same bytes and the length of the file stays the same.
-  const artwork = await fetch(new URL(`/api/artwork/${id}.jpg`, request.url), {
+  const artwork = await fetch(new URL(artworkPath(id), request.url), {
     signal: AbortSignal.timeout(20_000)
   }).catch(() => null);
   if (!artwork?.ok) return new Response("Artwork not available", { status: 502 });

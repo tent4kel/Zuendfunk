@@ -9,6 +9,14 @@ import type { Episode } from "./types";
 const RECORDING_BYTES = 57_123_067;
 const RECORDING_SECONDS = 3600;
 
+// Apple caches artwork by URL, so changed images need a new version here.
+const ARTWORK_VERSION = "v2";
+
+/** Path of the square artwork of a broadcast, or of the show for "show". */
+export function artworkPath(id: string): string {
+  return `/api/artwork/${id}-${ARTWORK_VERSION}.jpg`;
+}
+
 export function episodeFileName(id: string, part: number): string {
   return part === 1 ? `${id}.m4a` : `${id}-${part}.m4a`;
 }
@@ -57,7 +65,7 @@ function items(episode: Episode, origin: string): string[] {
   ${episode.presenters ? `<itunes:author>${escapeXml(episode.presenters)}</itunes:author>` : ""}
   <itunes:duration>${RECORDING_SECONDS}</itunes:duration>
   <itunes:episodeType>full</itunes:episodeType>
-  <itunes:image href="${origin}/api/artwork/${id}.jpg"/>
+  <itunes:image href="${origin}${artworkPath(id)}"/>
   <enclosure url="${origin}/api/episode/${episodeFileName(id, part)}" type="audio/x-m4a" length="${RECORDING_BYTES}"/>
 </item>`;
   });
@@ -76,7 +84,7 @@ export function buildFeed(episodes: Episode[], origin: string): string {
 <language>de-DE</language>
 <atom:link href="${origin}/feed.xml" rel="self" type="application/rss+xml"/>
 <itunes:author>Bayern 2</itunes:author>
-<itunes:image href="${origin}/api/artwork/show.jpg"/>
+<itunes:image href="${origin}${artworkPath("show")}"/>
 <itunes:category text="Music"/>
 <itunes:explicit>false</itunes:explicit>
 <itunes:type>episodic</itunes:type>

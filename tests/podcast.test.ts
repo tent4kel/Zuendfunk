@@ -34,7 +34,7 @@ test("lists one item per recorded hour, with escaped text", () => {
 
   assert.match(feed, /<title>Dub me wiser &amp; more<\/title>/);
   assert.match(feed, /url="https:\/\/example.test\/api\/episode\/4146716.m4a"/);
-  assert.match(feed, /<itunes:image href="https:\/\/example.test\/api\/artwork\/4146716.jpg"\/>/);
+  assert.match(feed, /<itunes:image href="https:\/\/example.test\/api\/artwork\/4146716-v2.jpg"\/>/);
   assert.match(feed, /<pubDate>Sat, 12 Dec 2026 18:05:00 GMT<\/pubDate>/);
   assert.match(feed, /<title>Die Alben des Jahres \(Teil 1\/2\)<\/title>/);
   assert.match(feed, /url="https:\/\/example.test\/api\/episode\/4146568-2.m4a"/);

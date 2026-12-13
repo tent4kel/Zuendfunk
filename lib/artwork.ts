@@ -3,6 +3,9 @@ import sharp from "sharp";
 // Apple wants square artwork of 1400 to 3000 pixels; BR only publishes 16:9.
 export const ARTWORK_SIZE = 1400;
 
+// Baseline (not progressive) JPEG, the most widely accepted kind.
+const JPEG_OPTIONS = { quality: 85, progressive: false, chromaSubsampling: "4:2:0" } as const;
+
 // The Zündfunk programme image, used for the feed and for broadcasts without one.
 export const SHOW_IMAGE_URL =
   "https://www.br.de/radio/bayern2/sendungen/zuendfunk/sendungsbild112~_v-img__16__9__xl_-d31c35f8186ebeb80b0cd843a7c267a0e0c81647.png?version=70639";
@@ -30,7 +33,7 @@ export async function squareArtwork(
         background: { r: data[0], g: data[1], b: data[2] }
       })
       .flatten({ background: { r: data[0], g: data[1], b: data[2] } })
-      .jpeg({ quality: 85, mozjpeg: true })
+      .jpeg(JPEG_OPTIONS)
       .toBuffer();
 
     return new Uint8Array(jpeg);
@@ -48,7 +51,7 @@ export async function squareArtwork(
 
   const jpeg = await sharp(background)
     .composite([{ input: foreground, gravity: "center" }])
-    .jpeg({ quality: 85, mozjpeg: true })
+    .jpeg(JPEG_OPTIONS)
     .toBuffer();
 
   return new Uint8Array(jpeg);
