@@ -24,11 +24,16 @@ export function hourlyPlaylistUrls(
 
   for (let hour = Math.floor(start / 60); hour * 60 < end; hour += 1) {
     const day = addDays(date, Math.floor(hour / 24));
-    const stamp = `${day.replaceAll("-", "")}T${pad2(hour % 24)}0000${berlinOffset(day)}`;
-    urls.push(`${STREAM_BASE}/b2_${stamp}.mp4/index-a1.m3u8`);
+    urls.push(`${recordingUrl(day, hour % 24)}/index-a1.m3u8`);
   }
 
   return urls;
+}
+
+/** The MP4 file of the one-hour recording that starts at `hour` on `date`. */
+export function recordingUrl(date: string, hour: number): string {
+  const stamp = `${date.replaceAll("-", "")}T${pad2(hour)}0000${berlinOffset(date)}`;
+  return `${STREAM_BASE}/b2_${stamp}.mp4`;
 }
 
 /** Playlist for the whole show; longer shows go through /api/stream. */

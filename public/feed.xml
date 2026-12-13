@@ -15,26 +15,26 @@
 
 <item>
   <title>Dub me wiser: Der Dubmaster Dennis Bovell</title>
-  <description><![CDATA[Test: direct BR MP4 file (full hour 19:00–20:00), no HLS.]]></description>
+  <description><![CDATA[Test: BR recording via /api/episode (full hour 19:00–20:00).]]></description>
   <link>https://www.br.de/radio/bayern2/programmkalender/ausstrahlung-4146716.html</link>
-  <guid isPermaLink="false">zuendfunk-2026-12-12-mp4</guid>
+  <guid isPermaLink="false">zuendfunk-2026-12-12-m4a</guid>
   <pubDate>Sat, 12 Dec 2026 18:05:00 GMT</pubDate>
   <itunes:author>Michael Bartle</itunes:author>
   <itunes:duration>60:00</itunes:duration>
   <itunes:image href="https://www.br.de/radio/bayern2/sendungen/michael-bartle-102~_v-img__16__9__xl_-d31c35f8186ebeb80b0cd843a7c267a0e0c81647.jpg?version=b5195"/>
-  <enclosure url="https://mcdn.hf-nh.br.de/br/hf/7t/b2/b2_20261212T190000+0100.mp4" type="audio/x-m4a" length="57123067"/>
+  <enclosure url="https://zuendfunk.vercel.app/api/episode/2026-12-12-19.m4a" type="audio/x-m4a" length="57123067"/>
 </item>
 
 <item>
   <title>Musiker Nils Frahm im Interview</title>
-  <description><![CDATA[Test: direct BR MP4 file (full hour 19:00–20:00), no HLS.]]></description>
+  <description><![CDATA[Test: BR recording via /api/episode (full hour 19:00–20:00).]]></description>
   <link>https://www.br.de/radio/bayern2/programmkalender/ausstrahlung-4146634.html</link>
-  <guid isPermaLink="false">zuendfunk-2026-12-10-mp4</guid>
+  <guid isPermaLink="false">zuendfunk-2026-12-10-m4a</guid>
   <pubDate>Thu, 10 Dec 2026 18:04:00 GMT</pubDate>
   <itunes:author>Franziska Eder und Florian Schairer</itunes:author>
   <itunes:duration>60:00</itunes:duration>
   <itunes:image href="https://www.br.de/radio/bayern2/sendungen/240229-ws-img-moderationspaar-eder-schairer-100~_v-img__16__9__xl_-d31c35f8186ebeb80b0cd843a7c267a0e0c81647.jpg?version=3cbbd"/>
-  <enclosure url="https://mcdn.hf-nh.br.de/br/hf/7t/b2/b2_20261210T190000+0100.mp4" type="audio/x-m4a" length="57123067"/>
+  <enclosure url="https://zuendfunk.vercel.app/api/episode/2026-12-10-19.m4a" type="audio/x-m4a" length="57123067"/>
 </item>
 
 </channel>
