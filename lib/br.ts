@@ -35,6 +35,15 @@ function normalizeText(value: string): string {
   return value.replace(/\s+/g, " ").trim();
 }
 
+class BrError extends Error {
+  readonly status: number;
+
+  constructor(status: number, url: string) {
+    super(`BR returned ${status} for ${url}`);
+    this.status = status;
+  }
+}
+
 // Not cached by default: /api/episodes is cached as a whole by the CDN. A
 // second cache underneath would feed outdated pages into that daily refresh.
 async function fetchHtml(url: string, revalidate?: number): Promise<string> {
@@ -50,7 +59,7 @@ async function fetchHtml(url: string, revalidate?: number): Promise<string> {
   });
 
   if (!response.ok) {
-    throw new Error(`BR returned ${response.status} for ${url}`);
+    throw new BrError(response.status, url);
   }
 
   return response.text();
@@ -172,10 +181,19 @@ export function broadcastId(detailUrl?: string): string | undefined {
   return detailUrl?.match(BROADCAST_ID)?.[1];
 }
 
-/** One broadcast by BR's ID. Pages are cached for an hour. */
+/**
+ * One broadcast by BR's ID, or null if BR has no such page (any more: pages
+ * are removed some days after the broadcast). Pages are cached for an hour.
+ */
 export async function getBroadcast(id: string): Promise<Episode | null> {
   const url = `${BR_BASE}/radio/bayern2/programmkalender/ausstrahlung-${id}.html`;
-  return parseBroadcastPage(await fetchHtml(url, 3600), url);
+
+  try {
+    return parseBroadcastPage(await fetchHtml(url, 3600), url);
+  } catch (error) {
+    if (error instanceof BrError && (error.status === 404 || error.status === 410)) return null;
+    throw error;
+  }
 }
 
 /**
